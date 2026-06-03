@@ -1,0 +1,395 @@
+from js.module("/home/ellie/git/listlang/arrow_ffi.js") import unsafe {
+  stringLength: (String) => Number,
+  charAt: (String, Number) => String,
+  isNameChar: (String) => Bool
+};
+
+type Option<T> = None | Some<T>;
+
+type Term =
+  | Name<String>
+  | Box<List<Term>>;
+
+type Expr =
+  | ETerm<Term>
+  | EName<String>
+  | EPipe<Expr, Expr>
+  | EBind<Expr, Term, Expr>;
+
+type Env = | Env<String, Term>;
+type MatchEnv = | MatchEnv<String, List<Term>>;
+
+type ExprParse = | ExprParse<Expr, Number>;
+type TermParse = | TermParse<Term, Number>;
+type RuleParse = | RuleParse<Term, Number>;
+type RulesParse = | RulesParse<List<Term>, Number>;
+type NameParse = | NameParse<String, Number>;
+
+let rec append = match(xs, ys) => {
+  ([], ys) => { ys },
+  ([x, ..rest], ys) => { [x, ..append(rest, ys)] }
+};
+
+let isSpace = (c) => {
+  c == " " || c == "\n" || c == "\t"
+};
+
+let rec skipSpace = (source, index) => {
+  if (index >= stringLength(source)) {
+    index
+  } else {
+    if (isSpace(charAt(source, index))) {
+      skipSpace(source, index + 1)
+    } else {
+      index
+    }
+  }
+};
+
+let rec parseNameRest = (source, index, name) => {
+  if (index >= stringLength(source)) {
+    NameParse(name, index)
+  } else {
+    let c = charAt(source, index);
+    if (isNameChar(c)) {
+      parseNameRest(source, index + 1, name ++ c)
+    } else {
+      NameParse(name, index)
+    }
+  }
+};
+
+let parseName = (source, index) => {
+  let at = skipSpace(source, index);
+  let c = charAt(source, at);
+  if (isNameChar(c)) {
+    Some(parseNameRest(source, at + 1, c))
+  } else {
+    None
+  }
+};
+
+let rec parseTerm = (source, index) => {
+  let at = skipSpace(source, index);
+  if (charAt(source, at) == "[") {
+    parseTermItems(source, at + 1, [])
+  } else {
+    match(parseName(source, at)) {
+      Some(NameParse(name, next)) => { Some(TermParse(Name(name), next)) },
+      None => { None },
+    }
+  }
+}
+and parseTermItems = (source, index, items) => {
+  let at = skipSpace(source, index);
+  if (charAt(source, at) == "]") {
+    Some(TermParse(Box(items), at + 1))
+  } else {
+    match(parseTerm(source, at)) {
+      Some(TermParse(item, next)) => {
+        parseTermItems(source, next, append(items, [item]))
+      },
+      None => { None },
+    }
+  }
+};
+
+let parseRuleAt = (source, index) => {
+  match(parseTerm(source, index)) {
+    Some(TermParse(pattern, afterPattern)) => {
+      let at = skipSpace(source, afterPattern);
+      if (charAt(source, at) == "-" && charAt(source, at + 1) == ">") {
+        match(parseTerm(source, at + 2)) {
+          Some(TermParse(body, afterBody)) => {
+            Some(RuleParse(Box([pattern, body]), afterBody))
+          },
+          None => { None },
+        }
+      } else {
+        None
+      }
+    },
+    None => { None },
+  }
+};
+
+let rec parseRules = (source, index) => {
+  let at = skipSpace(source, index);
+  if (charAt(source, at) == "[") {
+    parseRuleItems(source, at + 1, [])
+  } else {
+    None
+  }
+}
+and parseRuleItems = (source, index, rules) => {
+  let at = skipSpace(source, index);
+  if (charAt(source, at) == "]") {
+    Some(RulesParse(rules, at + 1))
+  } else {
+    match(parseRuleAt(source, at)) {
+      Some(RuleParse(rule, next)) => {
+        parseRuleItems(source, next, append(rules, [rule]))
+      },
+      None => { None },
+    }
+  }
+};
+
+let parseBase = (source, index) => {
+  let at = skipSpace(source, index);
+  match(parseRules(source, at)) {
+    Some(RulesParse(rules, next)) => { Some(ExprParse(ETerm(Box(rules)), next)) },
+    None => {
+      match(parseName(source, at)) {
+        Some(NameParse(name, next)) => { Some(ExprParse(EName(name), next)) },
+        None => {
+          match(parseTerm(source, at)) {
+            Some(TermParse(value, next)) => { Some(ExprParse(ETerm(value), next)) },
+            None => { None },
+          }
+        },
+      }
+    },
+  }
+};
+
+let rec parseExprFrom = (source, index) => {
+  match(parseBase(source, index)) {
+    Some(ExprParse(left, next)) => { parseExprTail(source, left, next) },
+    None => { None },
+  }
+}
+and parseExprTail = (source, left, index) => {
+  let at = skipSpace(source, index);
+  if (charAt(source, at) == ">") {
+    match(parseTerm(source, at + 1)) {
+      Some(TermParse(pattern, afterPattern)) => {
+        let after = skipSpace(source, afterPattern);
+        if (charAt(source, after) == "-" && charAt(source, after + 1) == ">") {
+          match(parseExprFrom(source, after + 2)) {
+            Some(ExprParse(body, next)) => {
+              Some(ExprParse(EBind(left, pattern, body), next))
+            },
+            None => { None },
+          }
+        } else {
+          match(parseBase(source, at + 1)) {
+            Some(ExprParse(right, next)) => {
+              parseExprTail(source, EPipe(left, right), next)
+            },
+            None => { None },
+          }
+        }
+      },
+      None => { None },
+    }
+  } else {
+    Some(ExprParse(left, at))
+  }
+};
+
+let rec termListEq = match(left, right) => {
+  ([], []) => { true },
+  ([], _) => { false },
+  (_, []) => { false },
+  ([Box(a), ..arest], [Box(b), ..brest]) => {
+    if (termListEq(a, b)) {
+      termListEq(arest, brest)
+    } else {
+      false
+    }
+  },
+  ([Name(a), ..arest], [Name(b), ..brest]) => {
+    if (a == b) {
+      termListEq(arest, brest)
+    } else {
+      false
+    }
+  }
+};
+
+let rec show = match(value) => {
+  Name(name) => { name },
+  Box(items) => { "[" ++ showItems(items) ++ "]" }
+}
+and showItems = match(items) => {
+  [] => { "" },
+  [x] => { show(x) },
+  [x, ..xs] => { show(x) ++ " " ++ showItems(xs) }
+};
+
+let rec lookupMatch = match(name, env) => {
+  (_, []) => { None },
+  (name, [MatchEnv(key, value), ..rest]) => {
+    if (name == key) {
+      Some(value)
+    } else {
+      lookupMatch(name, rest)
+    }
+  }
+};
+
+let bindMatch = (name, value, env) => {
+  match(lookupMatch(name, env)) {
+    None => { Some([MatchEnv(name, value), ..env]) },
+    Some(existing) => {
+      if (termListEq(existing, value)) {
+        Some(env)
+      } else {
+        None
+      }
+    },
+  }
+};
+
+let rec matchTerm = match(form, value, env) => {
+  (Name(name), value, env) => { bindMatch(name, [value], env) },
+  (Box(forms), Box(values), env) => { matchTermItems(forms, values, env) },
+  _ => { None }
+}
+and matchTermItems = match(forms, values, env) => {
+  ([], [], env) => { Some(env) },
+  ([], _, _) => { None },
+  ([Name(name)], values, env) => { bindMatch(name, values, env) },
+  ([Box(inner), ..rest], [value, ..values], env) => {
+    match(matchTerm(Box(inner), value, env)) {
+      Some(nextEnv) => { matchTermItems(rest, values, nextEnv) },
+      None => { None },
+    }
+  },
+  _ => { None }
+};
+
+let rec expand = match(form, env) => {
+  (Box(items), env) => { Box(expandItems(items, env)) },
+  (Name(name), env) => {
+    match(lookupMatch(name, env)) {
+      Some([value]) => { value },
+      _ => { Box([]) },
+    }
+  },
+}
+and expandItems = match(items, env) => {
+  ([], _) => { [] },
+  ([Name(name), ..rest], env) => {
+    match(lookupMatch(name, env)) {
+      Some(values) => { append(values, expandItems(rest, env)) },
+      None => { expandItems(rest, env) },
+    }
+  },
+  ([Box(inner), ..rest], env) => {
+    [Box(expandItems(inner, env)), ..expandItems(rest, env)]
+  }
+};
+
+let applyRule = match(rule, value) => {
+  (Box([pattern, body]), value) => {
+    match(matchTerm(pattern, value, [])) {
+      Some(env) => { Some(expand(body, env)) },
+      None => { None },
+    }
+  },
+  _ => { None }
+};
+
+let rec applyRules = match(rules, value) => {
+  ([], value) => { value },
+  ([rule, ..rest], value) => {
+    match(applyRule(rule, value)) {
+      Some(result) => { result },
+      None => { applyRules(rest, value) },
+    }
+  }
+};
+
+let rec lookup = match(name, env) => {
+  (_, []) => { None },
+  (name, [Env(key, value), ..rest]) => {
+    if (name == key) {
+      Some(value)
+    } else {
+      lookup(name, rest)
+    }
+  }
+};
+
+let rec extendEnv = match(matches, env) => {
+  ([], env) => { env },
+  ([MatchEnv(name, [value]), ..rest], env) => {
+    extendEnv(rest, [Env(name, value), ..env])
+  },
+  ([MatchEnv(name, values), ..rest], env) => {
+    extendEnv(rest, [Env(name, Box(values)), ..env])
+  }
+};
+
+let rec eval = match(expr, env) => {
+  (ETerm(value), _) => { Some(value) },
+  (EName(name), env) => { lookup(name, env) },
+  (EPipe(left, right), env) => {
+    match(eval(left, env)) {
+      Some(value) => {
+        match(eval(right, env)) {
+          Some(Box(rules)) => { Some(applyRules(rules, value)) },
+          _ => { None },
+        }
+      },
+      _ => { None },
+    }
+  },
+  (EBind(left, form, body), env) => {
+    match(eval(left, env)) {
+      Some(value) => {
+        match(matchTerm(form, value, [])) {
+          Some(matches) => { eval(body, extendEnv(matches, env)) },
+          None => { None },
+        }
+      },
+      None => { None },
+    }
+  },
+};
+
+let interpret = (source) => {
+  match(parseExprFrom(source, 0)) {
+    Some(ExprParse(expr, next)) => {
+      if (skipSpace(source, next) == stringLength(source)) {
+        eval(expr, [])
+      } else {
+        None
+      }
+    },
+    None => { None },
+  }
+};
+
+let addProgramSource = `[
+  [[A] [B]] -> [[A B]]
+] > add ->
+[
+  [[]]
+  [[] []]
+] > add`;
+
+let destructureProgramSource = `[
+  [[]]
+  [[] []]
+] > [[X] [Y]] ->
+X`;
+
+let main = () => {
+  print("Arrow");
+  print("source:");
+  print(addProgramSource);
+  match(interpret(addProgramSource)) {
+    Some(result) => { print("result: " ++ show(result)) },
+    None => { print("could not interpret") },
+  };
+  print("destructure:");
+  print(destructureProgramSource);
+  match(interpret(destructureProgramSource)) {
+    Some(result) => { print("result: " ++ show(result)) },
+    None => { print("could not interpret") },
+  };
+  void
+};
