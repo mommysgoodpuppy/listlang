@@ -13,3 +13,7 @@ export function charAt(value, index) {
 export function isNameChar(value) {
   return /^[A-Za-z]$/.test(value);
 }
+
+export function isSymbolChar(value) {
+  return /^[^\s\[\]A-Za-z]$/.test(value);
+}
