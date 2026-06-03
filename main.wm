@@ -181,7 +181,14 @@ and parseExprTail = (source, left, index) => {
           }
         }
       },
-      None => { None },
+      None => {
+        match(parseBase(source, at + 1)) {
+          Some(ExprParse(right, next)) => {
+            parseExprTail(source, EPipe(left, right), next)
+          },
+          None => { None },
+        }
+      },
     }
   } else {
     Some(ExprParse(left, at))
@@ -206,6 +213,12 @@ let rec termListEq = match(left, right) => {
       false
     }
   }
+};
+
+let termEq = match(left, right) => {
+  (Name(a), Name(b)) => { a == b },
+  (Box(a), Box(b)) => { termListEq(a, b) },
+  _ => { false }
 };
 
 let rec show = match(value) => {
@@ -251,6 +264,12 @@ and matchTermItems = match(forms, values, env) => {
   ([], [], env) => { Some(env) },
   ([], _, _) => { None },
   ([Name(name)], values, env) => { bindMatch(name, values, env) },
+  ([Name(name), ..rest], [value, ..values], env) => {
+    match(bindMatch(name, [value], env)) {
+      Some(nextEnv) => { matchTermItems(rest, values, nextEnv) },
+      None => { None },
+    }
+  },
   ([Box(inner), ..rest], [value, ..values], env) => {
     match(matchTerm(Box(inner), value, env)) {
       Some(nextEnv) => { matchTermItems(rest, values, nextEnv) },
@@ -302,6 +321,15 @@ let rec applyRules = match(rules, value) => {
   }
 };
 
+let rec normalizeRules = (rules, value) => {
+  let next = applyRules(rules, value);
+  if (termEq(next, value)) {
+    value
+  } else {
+    normalizeRules(rules, next)
+  }
+};
+
 let rec lookup = match(name, env) => {
   (_, []) => { None },
   (name, [Env(key, value), ..rest]) => {
@@ -330,7 +358,7 @@ let rec eval = match(expr, env) => {
     match(eval(left, env)) {
       Some(value) => {
         match(eval(right, env)) {
-          Some(Box(rules)) => { Some(applyRules(rules, value)) },
+          Some(Box(rules)) => { Some(normalizeRules(rules, value)) },
           _ => { None },
         }
       },
@@ -377,6 +405,17 @@ let destructureProgramSource = `[
 ] > [[X] [Y]] ->
 X`;
 
+let fixedPointProgramSource = `[[[[]]]] > [
+  [[A]] -> [A]
+]`;
+
+let sequentialPatternSource = `[
+  [[]]
+  [[] []]
+  [[] [] []]
+] > [X Y Z] ->
+Y`;
+
 let main = () => {
   print("Arrow");
   print("source:");
@@ -388,6 +427,18 @@ let main = () => {
   print("destructure:");
   print(destructureProgramSource);
   match(interpret(destructureProgramSource)) {
+    Some(result) => { print("result: " ++ show(result)) },
+    None => { print("could not interpret") },
+  };
+  print("fixed point:");
+  print(fixedPointProgramSource);
+  match(interpret(fixedPointProgramSource)) {
+    Some(result) => { print("result: " ++ show(result)) },
+    None => { print("could not interpret") },
+  };
+  print("sequential pattern:");
+  print(sequentialPatternSource);
+  match(interpret(sequentialPatternSource)) {
     Some(result) => { print("result: " ++ show(result)) },
     None => { print("could not interpret") },
   };
