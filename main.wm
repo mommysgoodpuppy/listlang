@@ -212,7 +212,10 @@ let rec termListEq = match(left, right) => {
     } else {
       false
     }
-  }
+  },
+  // WORKAROUND: Catch-all for structurally mismatched list heads (e.g. Box vs Name)
+  // using unique names to avoid the "duplicate pattern binder" compiler bug.
+  (Var(anyLeft), Var(anyRight)) => { false }
 };
 
 let termEq = match(left, right) => {
@@ -421,6 +424,16 @@ let sequentialPatternSource = `
 ] > [X Y Z] ->
 Y`;
 
+let macroProgramSource = `
+[
+  [ [if] [[]] [then] TrueBranch [else] FalseBranch ] -> TrueBranch
+  [ [if] []   [then] TrueBranch [else] FalseBranch ] -> FalseBranch
+] > ifMacro ->
+
+[
+  [if] [[]] [then] [Evaluated True] [else] [Evaluated False]
+] > ifMacro`;
+
 let main = () => {
   print("Arrow");
   print("source:");
@@ -444,6 +457,12 @@ let main = () => {
   print("sequential pattern:");
   print(sequentialPatternSource);
   match(interpret(sequentialPatternSource)) {
+    Some(result) => { print("result: " ++ show(result)) },
+    None => { print("could not interpret") },
+  };
+  print("custom syntax macro:");
+  print(macroProgramSource);
+  match(interpret(macroProgramSource)) {
     Some(result) => { print("result: " ++ show(result)) },
     None => { print("could not interpret") },
   };
