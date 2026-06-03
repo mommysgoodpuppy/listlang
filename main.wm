@@ -391,25 +391,30 @@ let interpret = (source) => {
   }
 };
 
-let addProgramSource = `[
+let addProgramSource = `
+[
   [[A] [B]] -> [[A B]]
 ] > add ->
+
 [
   [[]]
   [[] []]
 ] > add`;
 
-let destructureProgramSource = `[
+let destructureProgramSource = `
+[
   [[]]
   [[] []]
 ] > [[X] [Y]] ->
 X`;
 
-let fixedPointProgramSource = `[[[[]]]] > [
+let fixedPointProgramSource = `
+[[[[]]]] > [
   [[A]] -> [A]
 ]`;
 
-let sequentialPatternSource = `[
+let sequentialPatternSource = `
+[
   [[]]
   [[] []]
   [[] [] []]
